@@ -1,0 +1,23 @@
+# 네이버 스마트에디터 ONE 셀렉터 — 네이버가 에디터를 업데이트하면 여기만 고치세요.
+# 후보를 앞에서부터 순서대로 시도합니다. (해시 클래스는 [class*="..."] 접두 매칭으로 대응)
+write_url: "https://blog.naver.com/{blog_id}?Redirect=Write&"
+editor_frame_name: mainFrame
+editor_ready: [".se-main-container", ".se-container"]
+
+popup_cancel: [".se-popup-button-cancel", ".se-popup-button-close"]
+help_close: ["button.se-help-panel-close-button", ".se-guide-hide-button", "article[class*='popup'] button[class*='close']"]
+
+title: [".se-section-documentTitle .se-text-paragraph", ".se-documentTitle .se-text-paragraph", ".se-section-documentTitle"]
+body_paragraph: [".se-main-container .se-component.se-text .se-text-paragraph", ".se-main-container .se-text-paragraph"]
+image_component: ".se-main-container .se-component.se-image"
+
+image_file_input: ["input.se-image-file-input", "input[type='file'][accept*='image']", "input[type='file']"]
+image_button: ["button.se-image-toolbar-button", "button[data-name='image']", "button[data-log='ect.image']"]
+
+publish_open: ["button[class*='publish_btn']", "[data-click-area='tpb.publish']", "button:has-text('발행')"]
+category_toggle: ["button[class*='selectbox_button']"]
+category_option: "[class*='option_list'] button:has-text('{name}'), [class*='selectbox_list'] button:has-text('{name}'), label:has-text('{name}')"
+tag_input: ["#tag-input", "input[class*='tag_input']", "input[placeholder*='태그']"]
+visibility_public: ["label:has-text('전체공개')", "input#open_public + label"]
+publish_confirm: ["button[class*='confirm_btn']", "[data-click-area='tpb*i.publish']", "[class*='layer_publish'] button:has-text('발행')"]
+login_marker: ["#id", "input[name='id']", "#log\\.login"]

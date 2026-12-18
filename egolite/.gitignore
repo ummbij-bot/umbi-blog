@@ -1,0 +1,6 @@
+.env
+.venv/
+state/
+output/
+fonts/*.otf
+__pycache__/

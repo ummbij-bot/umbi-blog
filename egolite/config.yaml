@@ -1,0 +1,74 @@
+# ─────────────────────────────────────────────────────────────
+#  에고라이트(EgoLite) 설정 — 네이버 블로그 자동 발행
+#  블로그: https://blog.naver.com/umbis_
+#  "움비의 독립로그 : 2030 자취 & 재테크 전략"
+#  카테고리 번호는 실제 블로그에서 조회한 값입니다 (2026-12-18 기준).
+#    1 [2026 정부지원 정책]   2 [슬기로운 돈관리]   3 [청년 경제 지식 사전]
+#    4 [나의 경제 독립기]     5 [시니어 라이프]
+#  `python -m egolite categories` 로 언제든 다시 확인할 수 있습니다.
+# ─────────────────────────────────────────────────────────────
+
+blog_id: umbis_
+timezone: Asia/Seoul
+
+models:
+  # 앞에서부터 순서대로, 사용자 API 키로 실제 쓸 수 있는 첫 모델을 고릅니다 (/v1/models 조회).
+  text: [gpt-6.3-astra, gpt-6.2-sol, gpt-5.5, gpt-5.4, gpt-5]
+  image: [gpt-image-2.6-flare, gpt-image-2.5-flare, gpt-image-2.6-sunburst, gpt-image-2.5-sunburst, gpt-image-2]
+  image_quality: high      # low | medium | high (| xhigh | max: 2.5/2.6 계열만)
+
+post:
+  min_chars: 2500          # 본문 최소 글자 수 (기존 글 평균 약 2,400~3,000자)
+  body_images: 2           # 썸네일 외 본문 삽입 이미지 수
+  body_input: paste        # paste = 서식(표·굵게) 유지 붙여넣기 / type = 키보드 타이핑
+  publish: true            # false 면 에디터에 채우기만 하고 발행 버튼을 누르지 않음 (첫 테스트용)
+  open_public: true        # 전체공개
+
+# 매일 같은 시각에 3개의 서로 다른 컨셉 글을 발행합니다.
+# time 은 timezone 기준. 시각을 바꾼 뒤에는 `python -m egolite schedule install` 을 다시 실행하세요.
+slots:
+  - id: policy
+    time: "07:40"
+    category_no: 1
+    category_name: "[2026 정부지원 정책]"
+    tag: 정책
+    audience: 20~30대 사회초년생·자취생
+    concept: >
+      지금 신청 가능하거나 곧 시작되는 청년 대상 정부·지자체 지원 정책을 하나 골라
+      자격 요건, 지원 금액, 신청 기간, 신청 경로, 주의사항을 공식 자료 기준으로 정리한다.
+    research_domains: [gov.kr, bokjiro.go.kr, youthcenter.go.kr, korea.kr, moef.go.kr, molit.go.kr, moel.go.kr, fss.or.kr]
+    image_style: 밝고 깨끗한 실사풍, 서울의 일상 공간, 20대 한국인 인물, 따뜻한 자연광
+
+  - id: diary
+    time: "12:20"
+    category_no: 4
+    category_name: "[나의 경제 독립기]"
+    tag: 절약 100일
+    series:
+      # 최근 글 제목에서 'Day 43' 같은 숫자를 찾아 다음 회차 번호를 자동으로 매깁니다.
+      title_prefix: "[절약 100일] Day {day}: "
+      day_regex: 'Day\s*(\d+)'
+    audience: 혼자 사는 2030 직장인
+    concept: >
+      '절약 100일' 챌린지 연재의 다음 회차. 자취 생활에서 바로 실천할 수 있는 절약·앱테크·고정비 절감
+      주제 하나를 골라, 실제 가격·요금 데이터로 월 절감액을 계산해 보여준다. 일기처럼 1인칭으로 쓴다.
+    research_domains: []
+    image_style: 아늑한 원룸 자취방, 생활감 있는 실사풍, 소품 클로즈업, 부드러운 오후 햇살
+
+  - id: senior
+    time: "20:10"
+    category_no: 5
+    category_name: "[시니어 라이프]"
+    tag: 시니어
+    audience: 부모님을 챙기는 30~40대 자녀
+    concept: >
+      부모님(65세 이상)을 위한 돌봄·건강·연금·일자리·디지털 생활 관련 제도나 실용 정보 하나를 골라
+      자녀가 대신 신청하거나 챙겨드릴 수 있도록 단계별로 안내한다.
+    research_domains: [gov.kr, bokjiro.go.kr, nps.or.kr, nhis.or.kr, mohw.go.kr, korea.kr]
+    image_style: 따뜻한 거실, 60~70대 한국인 부모님과 자녀, 편안하고 밝은 분위기의 실사풍
+
+browser:
+  channel: chrome          # 맥에 설치된 실제 Chrome 사용 (없으면 null 로 바꾸면 내장 Chromium)
+  headless: false          # 네이버는 headless 를 차단하는 경우가 많아 창을 띄워서 실행
+  slow_mo_ms: 40
+  typing_delay_ms: 35      # body_input: type 일 때 글자당 지연
