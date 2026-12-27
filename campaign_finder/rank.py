@@ -12,7 +12,9 @@ def fit(item: dict, config: dict) -> tuple[int, str]:
     """2 = 블로그 주제와 맞음, 1 = 관련 있음, 0 = 그 외."""
     # 제공 내역은 방문 매장의 부대시설까지 나열하는 경우가 많아 제목만 본다.
     title = item["title"]
-    if any(word in title for word in config["off_topic_keywords"]):
+    # 제목에 없는 "차량 소유자만 신청 가능" 같은 자격은 상세 페이지에만 있다.
+    restricted = " ".join([title, *item.get("limits", [])])
+    if any(word in restricted for word in config["off_topic_keywords"]):
         return 0, ""
     for topic in config["topics"]:
         if any(word in title for word in topic["keywords"]) or item.get("category") in topic["categories"]:
@@ -27,7 +29,12 @@ def rate(item: dict) -> float:
 
 
 def notes(item: dict) -> list[str]:
-    result = []
+    result = [
+        f"신청 자격: {limit}"
+        for limit in item.get("limits", [])
+        # 쿠팡 안내는 구매처와 상관없이 모든 구매평 모집에 붙어 있다.
+        if "쿠팡" not in limit or "쿠팡" in item["title"]
+    ]
     if item["kind"] == "구매평" or "선결제" in item["offer"]:
         result.append("먼저 내 돈으로 결제하고 나중에 돌려받음")
     if any(c.startswith("별점 5점") for c in item.get("conditions", [])):

@@ -25,10 +25,10 @@ def update(client, store: dict, config: dict, now: datetime) -> dict:
     for item in items:
         old = known.get(item["url"], {})
         item["first_seen"] = old.get("first_seen", today.isoformat())
-        item.update({key: old[key] for key in ("category", "conditions") if key in old})
+        item.update({key: old[key] for key in ("category", "conditions", "limits") if key in old})
 
     by_url = {item["url"]: item for item in items}
-    wanted = [i["url"] for group in rank.arrange(items, config).values() for i in group if "conditions" not in i]
+    wanted = [i["url"] for group in rank.arrange(items, config).values() for i in group if "limits" not in i]
     for url in wanted[: config["detail_limit"]]:
         try:
             by_url[url].update(ringble.parse_detail(client.get(url[len(ringble.BASE):])))
@@ -50,7 +50,9 @@ def show(store: dict, config: dict, today: date) -> None:
     open_items = [item for item in store["items"] if item["deadline"] >= today.isoformat()]
     groups = rank.arrange(open_items, config)
     save(REPORT, report.render(groups, today, store["updated"]))
-    print(f"{store['updated']} 수집, 모집 중 {len(open_items)}건")
+    shown = sum(len(group) for group in groups.values())
+    print(f"{store['updated']} 수집, 모집 중 {len(open_items)}건 중 {config['media']}로 신청할 수 있는 {shown}건"
+          + (" (방문은 설정한 지역만)" if config["regions"] else ""))
     for key, name, _ in rank.SECTIONS:
         print(f"\n[{name}] {len(groups[key])}건")
         for item in groups[key][:5]:

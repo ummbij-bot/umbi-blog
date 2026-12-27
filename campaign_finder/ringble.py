@@ -100,7 +100,9 @@ def parse_detail(page: str) -> dict:
         values = re.findall(rf"<span>{label}(?:<!-- --> \([^<]*\))?</span><b[^>]*>(.*?)</b>", body, re.S)
         if values:
             conditions.append(f"{label} " + " / ".join(dict.fromkeys(_text(v) for v in values)))
-    return {"category": extra[0] if extra else "", "conditions": conditions}
+    lines = (_text(part) for part in re.split(r"</?(?:p|li|div|br|dd|ol|ul)\b[^>]*>", body))
+    limits = [line for line in dict.fromkeys(lines) if re.search(r"만 ?신청 ?가능", line)]
+    return {"category": extra[0] if extra else "", "conditions": conditions, "limits": limits}
 
 
 def collect(get, today: date) -> list[dict]:

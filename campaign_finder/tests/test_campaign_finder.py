@@ -81,6 +81,17 @@ class RankTest(unittest.TestCase):
         order = [i["url"] for i in rank.arrange(items, CONFIG)["delivery"]]
         self.assertEqual(order, ["calm", "busy", "food", "car"])
 
+    def test_owner_only_campaign_drops_below_topic(self):
+        detail = ringble.parse_detail(
+            DETAIL + "<p>제품 특성상 차량을 소유하고 있는 회원분만 신청가능합니다.</p>"
+            "<p>구매처가 쿠팡인 경우, 와우 회원만 신청 가능합니다.</p>"
+        )
+        cleaner = item(url="car", title="루미에르 레클리너", applicants=0, **{**detail, "category": "가구인테리어"})
+        order = rank.arrange([cleaner, item(url="calm", title="주방세제")], CONFIG)["delivery"]
+        self.assertEqual([i["url"] for i in order], ["calm", "car"])
+        self.assertIn("신청 자격: 제품 특성상 차량을 소유하고 있는 회원분만 신청가능합니다.", order[1]["notes"])
+        self.assertFalse(any("쿠팡" in note for note in order[1]["notes"]))
+
     def test_only_blog_and_chosen_regions(self):
         items = ringble.parse_list(LIST, TODAY)
         self.assertEqual(len(rank.select(items, CONFIG)), 2)
