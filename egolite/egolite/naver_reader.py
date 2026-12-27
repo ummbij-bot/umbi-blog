@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import html
 import json
 import re
 import urllib.request
@@ -59,7 +60,7 @@ def recent_posts(blog_id: str, category_no: int | None = None, count: int = 30) 
         title = re.sub(r"<[^>]+>", "", p.get("titleWithInspectMessage") or p.get("title") or "")
         out.append(Post(
             log_no=str(p["logNo"]),
-            title=title.strip(),
+            title=html.unescape(title).strip(),
             category_no=int(p.get("categoryNo") or category_no or 0),
             added=datetime.fromtimestamp(p["addDate"] / 1000, tz=timezone.utc),
         ))

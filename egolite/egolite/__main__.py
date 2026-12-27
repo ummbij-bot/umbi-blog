@@ -2,13 +2,16 @@
 
   categories               내 블로그 카테고리·최근 글 확인 (공개 데이터)
   login                    네이버 로그인 창 열기 (최초 1회, 세션 저장)
+      --reset              저장된 로그인을 지우고 다시 로그인 (세션이 만료됐을 때)
   run --slot ID            슬롯 1개 실행 (원고·이미지 생성 → 업로드)
       --no-upload          생성만 (output/날짜/슬롯/preview.html 로 확인)
-      --dry-run            에디터에 입력까지만, 발행 버튼은 누르지 않음
+      --dry-run            본문·카테고리·태그 입력까지만, 최종 발행 버튼은 누르지 않음
       --force              오늘 이미 발행했어도 다시 생성·발행
       --jitter             0~7분 무작위 지연 후 시작 (스케줄러용)
   run-all                  config 의 모든 슬롯 순서대로 실행
   schedule install|uninstall|status   매일 자동 실행 등록 (macOS launchd)
+  resolve --slot ID --published | --not-published
+                           발행 여부를 확인하지 못한 글을 직접 확인한 뒤 정리
   history                  발행 기록
 """
 from __future__ import annotations
@@ -39,7 +42,7 @@ def main(argv=None) -> int:
     ap.add_argument("--config")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("categories")
-    sub.add_parser("login")
+    sub.add_parser("login").add_argument("--reset", action="store_true")
     r = sub.add_parser("run")
     r.add_argument("--slot", required=True)
     for f in ("--no-upload", "--dry-run", "--force", "--jitter"):
@@ -49,6 +52,11 @@ def main(argv=None) -> int:
         ra.add_argument(f, action="store_true")
     s = sub.add_parser("schedule")
     s.add_argument("action", choices=["install", "uninstall", "status"])
+    rs = sub.add_parser("resolve")
+    rs.add_argument("--slot", required=True)
+    g = rs.add_mutually_exclusive_group(required=True)
+    g.add_argument("--published", action="store_true")
+    g.add_argument("--not-published", action="store_true")
     sub.add_parser("history")
     a = ap.parse_args(argv)
 
@@ -68,7 +76,7 @@ def main(argv=None) -> int:
 
     if a.cmd == "login":
         from . import uploader
-        uploader.login(cfg)
+        uploader.login(cfg, reset=a.reset)
         return 0
 
     if a.cmd in ("run", "run-all"):
@@ -84,11 +92,21 @@ def main(argv=None) -> int:
                 res = pipeline.run_slot(cfg, sid, dry_run=a.dry_run, no_upload=a.no_upload, force=a.force)
                 if res:
                     print(json.dumps(res, ensure_ascii=False, indent=2))
-            except Exception:
+            except pipeline.UnconfirmedPublish as e:
+                log.error("[%s] %s", sid, e)
+                _notify(f"[{sid}] 발행 여부 확인 필요: 블로그를 보고 resolve 명령을 실행하세요")
+                code = 1
+            except Exception as e:
                 log.exception("[%s] 실패", sid)
-                _notify(f"에고라이트 [{sid}] 실패 — state/logs 확인")
+                _notify(f"[{sid}] 발행하지 않음: {str(e)[:120]}")
                 code = 1
         return code
+
+    if a.cmd == "resolve":
+        from . import pipeline
+        rec = pipeline.resolve(cfg, a.slot, a.published)
+        print(f"{'발행됨으로 기록' if a.published else '기록 삭제 (다시 실행하면 발행)'}: {rec['title']}")
+        return 0
 
     if a.cmd == "schedule":
         from . import scheduler
@@ -96,9 +114,9 @@ def main(argv=None) -> int:
         return 0
 
     if a.cmd == "history":
-        from .pipeline import _history
-        for h in _history()[-30:]:
-            print(f"{h['date']} {h['time']} {h['slot']:<7} {h['title'][:50]}  {h.get('url') or '-'}")
+        from . import history
+        for h in history.load()[-30:]:
+            print(f"{h['date']} {h['time']} {h['slot']:<7} {h['status']:<11} {h['title'][:50]}  {h.get('url') or '-'}")
         return 0
     return 1
 
@@ -107,7 +125,7 @@ def _notify(msg: str) -> None:
     """맥 알림센터 알림 (실패 시 조용히 무시)."""
     if sys.platform == "darwin":
         import subprocess
-        subprocess.run(["osascript", "-e", f'display notification "{msg}" with title "EgoLite"'], capture_output=True)
+        subprocess.run(["osascript", "-e", f'display notification {json.dumps(msg, ensure_ascii=False)} with title "EgoLite"'], capture_output=True)
 
 
 if __name__ == "__main__":

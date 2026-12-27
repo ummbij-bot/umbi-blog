@@ -13,6 +13,8 @@ from datetime import datetime
 
 from openai import OpenAI
 
+from . import factcheck, history
+
 log = logging.getLogger("egolite.ai")
 
 _client: OpenAI | None = None
@@ -80,17 +82,26 @@ def research(cfg, slot: dict, recent_titles: list[str], today: datetime, series_
     text = resp.output_text.strip()
     data = _parse_json(text)
     # 본문 텍스트에 붙은 url_citation 도 출처 목록에 합친다
-    cited = []
+    cited, visited = [], []
     for item in resp.output:
+        action = getattr(item, "action", None)      # 웹검색이 실제로 돌려주거나 연 페이지
+        visited += [s.url for s in getattr(action, "sources", None) or []]
+        if getattr(action, "url", None):
+            visited.append(action.url)
         for c in getattr(item, "content", None) or []:
             for a in getattr(c, "annotations", None) or []:
                 if getattr(a, "type", "") == "url_citation":
                     cited.append({"title": a.title, "url": a.url})
+    visited += [c["url"] for c in cited]
+    facts, dropped = factcheck.sourced_facts(data.get("facts") or [], visited, slot.get("research_domains") or [])
+    for f in dropped:
+        log.warning("출처를 확인할 수 없어 버린 사실: %s (%s)", f.get("fact"), f.get("source_url"))
+    data["facts"] = facts
+    if not facts:
+        raise RuntimeError("출처가 확인된 근거(facts)가 없습니다. 발행을 중단합니다.")
     data["citations"] = _dedupe_sources(
-        [{"title": f.get("source_title", ""), "url": f.get("source_url", "")} for f in data.get("facts", [])] + cited
+        [{"title": f.get("source_title", ""), "url": f.get("source_url", "")} for f in facts] + cited
     )
-    if not data.get("facts"):
-        raise RuntimeError("리서치 결과에 근거(facts)가 없습니다. 발행을 중단합니다.")
     return data
 
 
@@ -99,7 +110,7 @@ def research(cfg, slot: dict, recent_titles: list[str], today: datetime, series_
 _POST_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["title", "thumbnail", "intro", "sections", "closing", "hashtags"],
+    "required": ["title", "thumbnail", "intro", "sections", "closing", "hashtags", "calculations"],
     "properties": {
         "title": {"type": "string", "description": "말머리·이모지 포함 최종 제목 (40~60자)"},
         "thumbnail": {
@@ -149,6 +160,19 @@ _POST_SCHEMA = {
         },
         "closing": {"type": "array", "items": {"type": "string"}},
         "hashtags": {"type": "array", "items": {"type": "string"}, "description": "# 없이 10~14개"},
+        "calculations": {
+            "type": "array",
+            "description": "검증된 사실의 수치로 직접 계산해 본문에 쓴 값 전부. 없으면 빈 배열",
+            "items": {
+                "type": "object", "additionalProperties": False,
+                "required": ["expression", "result", "unit"],
+                "properties": {
+                    "expression": {"type": "string", "description": "숫자와 + - * / ( ) 만. 예: 4500*20"},
+                    "result": {"type": "number", "description": "계산 결과. 만 단위로 줄이지 않은 값. 예: 90000"},
+                    "unit": {"type": "string", "description": "원, %, 시간 등"},
+                },
+            },
+        },
     },
 }
 
@@ -161,11 +185,12 @@ _VOICE = """[블로그 정체성 — 실제 블로그 분석 결과]
 - 마무리: 응원 멘트 + "움비가 응원합니다! 😊🚀" 톤"""
 
 
-def write_post(cfg, slot: dict, research_data: dict, today: datetime, series_day: int | None) -> dict:
+def write_post(cfg, slot: dict, research_data: dict, today: datetime, series_day: int | None,
+               problems: list[str] | None = None) -> dict:
+    """problems: 직전 원고가 검사에서 걸린 이유 (다시 쓸 때 알려준다)."""
     model = resolve_model("text", cfg.models["text"])
     n_img = int(cfg.post.get("body_images", 2))
-    title_rule = (f'제목은 반드시 "{slot["series"]["title_prefix"].format(day=series_day)}" 로 시작'
-                  if series_day else f'제목은 "[{slot["tag"]}]" 로 시작')
+    title_rule = f'제목은 반드시 "{title_prefix(slot, series_day)}" 로 시작'
     prompt = f"""{_VOICE}
 
 [오늘] {today:%Y년 %m월 %d일 %A}
@@ -180,10 +205,15 @@ def write_post(cfg, slot: dict, research_data: dict, today: datetime, series_day
 - {title_rule}, 끝에 이모지 2개.
 - 본문 전체 {cfg.post.get('min_chars', 2500)}자 이상. 섹션 3~4개, 그중 1개 이상은 표(table) 포함.
 - 위 '검증된 사실'에 없는 금액·날짜·비율은 쓰지 말 것. 불확실하면 "공고문 확인 필요"라고 쓴다.
+  "5분이면 끝" 같은 비유적인 숫자도 쓰지 말 것. 금액은 한글이 아닌 아라비아 숫자로 쓴다 (예: 20만 원).
+- 사실의 수치로 계산한 값(월 절감액 등)을 쓰려면 calculations 에 계산식을 모두 적을 것.
+  프로그램이 모든 숫자를 사실·계산식과 대조하며, 하나라도 맞지 않으면 발행하지 않는다.
 - 정확히 {n_img}개 섹션에만 image 를 넣고 나머지는 null. scene 은 영어로, 인물·장소·조명·구도 묘사.
   scene 에 글자·숫자·간판·화면 속 UI 텍스트·로고를 절대 넣지 말 것.
 - 출처 링크는 본문에 쓰지 말 것 (프로그램이 자동으로 '참고 자료' 섹션을 붙임).
 - hashtags 에 '움비' 와 카테고리 관련 태그 포함."""
+    if problems:
+        prompt += "\n\n[직전 원고가 아래 이유로 반려됨. 모두 고쳐서 다시 작성]\n" + "\n".join(f"- {p}" for p in problems[:30])
 
     resp = client().responses.create(
         model=model,
@@ -194,6 +224,26 @@ def write_post(cfg, slot: dict, research_data: dict, today: datetime, series_day
     post["sources"] = research_data["citations"]
     post["topic"] = research_data["topic"]
     return post
+
+
+def title_prefix(slot: dict, series_day: int | None) -> str:
+    return slot["series"]["title_prefix"].format(day=series_day) if series_day else f"[{slot['tag']}]"
+
+
+def check(slot: dict, post: dict, research_data: dict, titles: list[str], today: datetime,
+          series_day: int | None) -> list[str]:
+    """발행하면 안 되는 이유 목록 (비어 있으면 통과)."""
+    prefix = title_prefix(slot, series_day)
+    context = " / ".join([f"{today:%Y}년 {today.month}월 {today.day}일", prefix, slot["category_name"], slot["tag"],
+                          slot["audience"], slot["concept"]])
+    if series_day:
+        context += f" / {series_day}일 / {series_day}번째 / {series_day}회"
+    problems = factcheck.check_post(post, research_data["facts"], context)
+    if not post["title"].startswith(prefix.strip()):
+        problems.append(f"제목이 '{prefix.strip()}' 로 시작하지 않음")   # 연재 회차 계산이 제목에 의존한다
+    if any(history.same_title(post["title"], t) for t in titles):
+        problems.append("이미 발행한 글과 제목이 같음")
+    return problems
 
 
 # ───────────────────────── ③ 이미지 ─────────────────────────
@@ -228,9 +278,9 @@ def _parse_json(text: str) -> dict:
 def _dedupe_sources(items: list[dict]) -> list[dict]:
     seen, out = set(), []
     for it in items:
-        url = (it.get("url") or "").split("?utm_")[0].strip()
-        if not url.startswith("http") or url in seen:
+        url = (it.get("url") or "").strip()
+        if not url.startswith("http") or factcheck.url_key(url) in seen:
             continue
-        seen.add(url)
+        seen.add(factcheck.url_key(url))
         out.append({"title": (it.get("title") or url).strip(), "url": url})
     return out

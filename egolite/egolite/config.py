@@ -56,6 +56,11 @@ class Config:
         return self.raw.get("browser", {})
 
 
+def _restrict(path: Path, mode: int) -> None:
+    if path.exists() and path.stat().st_mode & 0o077:
+        path.chmod(mode)
+
+
 def load_config(path: str | os.PathLike | None = None) -> Config:
     load_dotenv(ROOT / ".env")
     p = Path(path) if path else ROOT / "config.yaml"
@@ -63,4 +68,6 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         raw = yaml.safe_load(f)
     for d in (STATE_DIR, OUTPUT_DIR, LOG_DIR):
         d.mkdir(parents=True, exist_ok=True)
+    _restrict(STATE_DIR, 0o700)      # 네이버 로그인 쿠키: 이 맥의 다른 사용자가 읽지 못하게
+    _restrict(ROOT / ".env", 0o600)  # API 키
     return Config(raw)

@@ -10,10 +10,13 @@ from __future__ import annotations
 import logging
 import re
 import time
+from html import unescape
 from pathlib import Path
+from typing import Callable
 
 import yaml
 from playwright.sync_api import BrowserContext, Frame, Locator, Page, sync_playwright
+from playwright.sync_api import Error as PWError
 from playwright.sync_api import TimeoutError as PWTimeout
 
 from .config import PROFILE_DIR, ROOT
@@ -37,7 +40,7 @@ def _launch(pw, cfg, headless: bool | None = None) -> BrowserContext:
         locale="ko-KR",
         timezone_id=cfg.raw.get("timezone", "Asia/Seoul"),
         viewport={"width": 1440, "height": 960},
-        args=["--disable-blink-features=AutomationControlled"],
+        args=["--disable-blink-features=AutomationControlled", *b.get("args", [])],
     )
     if b.get("executable_path"):
         kwargs["executable_path"] = b["executable_path"]
@@ -45,9 +48,10 @@ def _launch(pw, cfg, headless: bool | None = None) -> BrowserContext:
         kwargs["channel"] = b["channel"]
     try:
         return pw.chromium.launch_persistent_context(**kwargs)
-    except Exception as e:  # Chrome 미설치 시 내장 Chromium
-        if "channel" in kwargs:
-            log.warning("Chrome 실행 실패(%s) → 내장 Chromium 으로 재시도", e)
+    except PWError as e:
+        # Chrome 이 없을 때만 내장 Chromium. 다른 이유(프로필 사용 중 등)로 바꾸면 로그인 세션이 깨질 수 있다.
+        if "channel" in kwargs and "is not found" in str(e):
+            log.warning("Chrome 이 설치되어 있지 않음 → 내장 Chromium 으로 재시도")
             kwargs.pop("channel")
             return pw.chromium.launch_persistent_context(**kwargs)
         raise
@@ -58,13 +62,15 @@ def _logged_in(ctx: BrowserContext) -> bool:
     return {"NID_AUT", "NID_SES"} <= names
 
 
-def login(cfg, wait_sec: int = 300) -> None:
+def login(cfg, wait_sec: int = 300, reset: bool = False) -> None:
     """창을 띄워 사용자가 직접 로그인(2단계 인증·캡차 포함). '로그인 상태 유지' 체크 권장."""
     with sync_playwright() as pw:
         ctx = _launch(pw, cfg, headless=False)
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
+        if reset:
+            ctx.clear_cookies()
         if _logged_in(ctx):
-            print("✅ 이미 로그인되어 있습니다.")
+            print("✅ 로그인 쿠키가 있습니다. 그래도 에디터가 안 열리면 `python -m egolite login --reset`")
             ctx.close()
             return
         page.goto("https://nid.naver.com/nidlogin.login?url=https%3A%2F%2Fblog.naver.com%2F")
@@ -125,19 +131,34 @@ def _editor(page: Page) -> Frame | Page:
         except Exception:
             pass
         _wait(page, 0.5)
-    raise UploadError("에디터를 열지 못했습니다 (로그인 만료일 수 있음 → `python -m egolite login`)")
+    raise UploadError("에디터를 열지 못했습니다 (로그인 만료일 수 있음 → `python -m egolite login --reset`)")
 
 
 def _body_len(ed) -> int:
-    return ed.evaluate("() => (document.querySelector('.se-main-container')?.innerText || '').length")
+    """공백을 뺀 본문 글자 수."""
+    return len(_squash(ed.evaluate("() => document.querySelector('.se-main-container')?.innerText || ''")))
+
+
+def _squash(text: str) -> str:
+    return re.sub(r"[\s\u200b\ufeff]", "", text)
+
+
+def _visible_len(block: dict) -> int:
+    """붙여넣은 뒤 화면에 보일 글자 수. plain 에는 링크 주소와 표 구분선이 더 있어 기준으로 쓸 수 없다."""
+    return len(_squash(unescape(re.sub(r"<[^>]+>", "", block["html"]))))
 
 
 _PASTE_JS = """([html, plain]) => {
-  const t = document.activeElement || document.body;
+  let t = document.activeElement || document.body;
+  let win = window;
+  if (t.tagName === 'IFRAME' && t.contentDocument) {   // 입력을 숨은 iframe 으로 받는 에디터
+    win = t.contentWindow;
+    t = t.contentDocument.activeElement || t.contentDocument.body;
+  }
   const dt = new DataTransfer();
   dt.setData('text/html', html);
   dt.setData('text/plain', plain);
-  const ev = new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true});
+  const ev = new win.ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true});
   t.dispatchEvent(ev);
   return t.tagName + '.' + (t.className || '');
 }"""
@@ -147,11 +168,15 @@ def _insert_text(page: Page, ed, block: dict, mode: str, delay: int) -> None:
     before = _body_len(ed)
     if mode == "paste":
         ed.evaluate(_PASTE_JS, [block["html"], block["plain"]])
-        _wait(page, 1.2)
-        grown = _body_len(ed) - before
-        if grown >= len(block["plain"].replace("\n", "")) * 0.5:
-            return
-        log.warning("붙여넣기 반영 부족(+%d자) → 타이핑으로 전환", grown)
+        want, grown = _visible_len(block), 0
+        for _ in range(16):              # 에디터가 늦게 반영해도 기다린다 (최대 8초)
+            _wait(page, 0.5)
+            grown = _body_len(ed) - before
+            if grown >= want * 0.9:
+                return
+        if grown > 0:                    # 일부만 들어간 상태에서 타이핑하면 내용이 중복된다
+            raise UploadError(f"붙여넣기가 일부만 반영됨 ({grown}/{want}자). config.yaml 의 body_input 을 type 으로 바꿔보세요")
+        log.warning("붙여넣기가 반영되지 않음 → 타이핑으로 전환")
     for line in block["plain"].split("\n"):
         if line:
             page.keyboard.type(line, delay=delay)
@@ -196,7 +221,8 @@ def _ensure_cursor_after_last(page: Page, ed) -> None:
 
 
 def _post_url(page: Page, blog_id: str) -> str | None:
-    pats = [rf"blog\.naver\.com/{re.escape(blog_id)}/(\d+)", r"logNo=(\d+)"]
+    bid = re.escape(blog_id)
+    pats = [rf"blog\.naver\.com/{bid}/(\d+)", rf"blogId={bid}&(?:.*&)?logNo=(\d+)", rf"logNo=(\d+)&(?:.*&)?blogId={bid}(?:&|$)"]
     for f in [page, *page.frames]:
         for p in pats:
             m = re.search(p, f.url)
@@ -205,9 +231,32 @@ def _post_url(page: Page, blog_id: str) -> str | None:
     return None
 
 
+def _verify_filled(ed, post: dict, blocks: list[dict]) -> None:
+    """발행 전 마지막 확인: 제목·본문·이미지가 빠졌거나 이전 임시글과 섞였으면 중단."""
+    title = _squash(_first(ed, SEL["title"]).inner_text())
+    want_title = _squash(post["title"])
+    if want_title not in title or len(title) > len(want_title) + 10:
+        raise UploadError(f"제목이 원고와 다릅니다: {title[:80]!r}")
+    want = sum(_visible_len(b) for b in blocks if b["type"] == "text")
+    got = _body_len(ed)
+    # 타이핑 모드는 링크 주소만큼 더 길고, 제목·안내 문구가 포함될 수 있어 위쪽은 여유를 둔다
+    limit = sum(max(len(_squash(b["plain"])), _visible_len(b)) for b in blocks if b["type"] == "text") * 1.1 + 300
+    if not want * 0.9 <= got <= limit:
+        raise UploadError(f"본문 길이가 원고와 다릅니다: 에디터 {got}자, 원고 {want}자")
+    n_img = sum(b["type"] == "image" for b in blocks)
+    n = ed.locator(SEL["image_component"]).count()
+    if n != n_img:
+        raise UploadError(f"이미지 수가 원고와 다릅니다: 에디터 {n}장, 원고 {n_img}장")
+
+
 # ───────────────────────── 발행 ─────────────────────────
 
-def publish(cfg, slot: dict, post: dict, blocks: list[dict], out_dir: Path, do_publish: bool = True) -> str | None:
+def publish(cfg, slot: dict, post: dict, blocks: list[dict], out_dir: Path, do_publish: bool = True,
+            before_confirm: Callable[[], None] | None = None) -> str | None:
+    """발행된 글 주소. 버튼은 눌렀지만 주소를 못 얻으면 None.
+
+    before_confirm 은 최종 발행 버튼을 누르기 직전에 호출된다. 그 전에 난 예외는 '발행 안 됨' 이 확실하다.
+    """
     mode = cfg.post.get("body_input", "paste")
     delay = cfg.browser.get("typing_delay_ms", 35)
     with sync_playwright() as pw:
@@ -238,17 +287,14 @@ def publish(cfg, slot: dict, post: dict, blocks: list[dict], out_dir: Path, do_p
                 _wait(page, 0.4)
 
             page.screenshot(path=str(out_dir / "editor-filled.png"), full_page=True)
-            if not do_publish:
-                print("📝 드라이런: 에디터에 입력만 했습니다. 창에서 확인 후 직접 닫으세요 (120초 후 자동 종료).")
-                _wait(page, 120)
-                return None
+            _verify_filled(ed, post, blocks)
 
             # 발행 레이어
             _first(ed, SEL["publish_open"]).click()
             _wait(page, 1.5)
             _first(ed, SEL["category_toggle"]).click()
             _wait(page, 0.6)
-            ed.locator(SEL["category_option"].format(name=slot["category_name"])).first.click()
+            ed.locator(SEL["category_option"].format(name=slot["category_name"])).first.click(timeout=8000)
             _wait(page, 0.6)
             try:
                 tag = _first(ed, SEL["tag_input"], 3000)
@@ -259,9 +305,20 @@ def publish(cfg, slot: dict, post: dict, blocks: list[dict], out_dir: Path, do_p
             except UploadError:
                 log.warning("태그 입력칸을 찾지 못해 본문 해시태그만 사용")
             if cfg.post.get("open_public", True):
-                _try_click(ed, SEL["visibility_public"])
+                if not _try_click(ed, SEL["visibility_public"]):
+                    log.warning("전체공개 버튼을 찾지 못함 → 블로그 기본 공개 설정으로 발행")
             page.screenshot(path=str(out_dir / "publish-layer.png"))
-            _first(ed, SEL["publish_confirm"]).click()
+            confirm = _first(ed, SEL["publish_confirm"])
+            if not do_publish:
+                print("📝 드라이런: 본문·카테고리·태그까지 입력하고 최종 발행 버튼은 누르지 않았습니다. 창에서 확인 후 직접 닫으세요 (120초 후 자동 종료).")
+                try:
+                    _wait(page, 120)
+                except PWError:
+                    pass  # 사용자가 창을 닫음
+                return None
+            if before_confirm:
+                before_confirm()
+            confirm.click()
 
             for _ in range(40):
                 _wait(page, 0.75)
@@ -276,4 +333,7 @@ def publish(cfg, slot: dict, post: dict, blocks: list[dict], out_dir: Path, do_p
                 pass
             raise
         finally:
-            ctx.close()
+            try:
+                ctx.close()
+            except Exception as e:
+                log.warning("브라우저 종료 오류: %s", e)

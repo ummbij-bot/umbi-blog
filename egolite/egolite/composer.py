@@ -57,7 +57,7 @@ def build_blocks(post: dict, images: dict[str, Path]) -> list[dict]:
         h.append(_p(c)); pl.append(c)
     h.append("<p><br></p>"); pl.append("")
     if post.get("sources"):
-        h.append(_p("🔗 참고 자료 (공식 출처)", bold=True)); pl.append("🔗 참고 자료 (공식 출처)")
+        h.append(_p("🔗 참고 자료", bold=True)); pl.append("🔗 참고 자료")
         for s in post["sources"][:8]:
             h.append(f'<p>· <a href="{html.escape(s["url"])}">{html.escape(s["title"])}</a></p>')
             pl.append(f"· {s['title']} {s['url']}")

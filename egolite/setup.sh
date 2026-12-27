@@ -18,5 +18,5 @@ for w in Medium Bold ExtraBold; do
   [ -f "fonts/Pretendard-$w.otf" ] || curl -fsSL -o "fonts/Pretendard-$w.otf" "$BASE/Pretendard-$w.otf"
 done
 
-[ -f .env ] || { cp .env.example .env; echo "👉 .env 파일에 OPENAI_API_KEY 를 넣어주세요."; }
+[ -f .env ] || { cp .env.example .env; chmod 600 .env; echo "👉 .env 파일에 OPENAI_API_KEY 를 넣어주세요."; }
 echo "✅ 설치 완료. 다음: .venv/bin/python -m egolite login"

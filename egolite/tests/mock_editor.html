@@ -1,0 +1,37 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+.se-text-paragraph{min-height:20px} .layer{display:none} .layer.on{display:block} .options{display:none} .options.on{display:block}
+</style></head><body>
+<!-- 스마트에디터 ONE 의 클래스 이름만 흉내 낸 페이지. 실제 에디터의 동작을 보장하지 않는다. -->
+<button class="publish_btn__x" id="open">발행</button>
+<button class="se-image-toolbar-button">사진</button><input type="file" class="se-image-file-input" accept="image/*" style="display:none">
+<div class="se-section-documentTitle"><div class="se-text-paragraph" contenteditable="true" id="title"></div></div>
+<div class="se-main-container"><div class="se-component se-text"><div class="se-text-paragraph" contenteditable="true"></div></div></div>
+<div class="layer layer_publish" id="layer">
+  <button class="selectbox_button__x" id="toggle">카테고리</button>
+  <div class="option_list__x options" id="options"><button>[2026 정부지원 정책]</button><button>[시니어 라이프]</button></div>
+  <input id="tag-input"><label>전체공개</label><button class="confirm_btn__x" id="confirm">발행</button>
+</div>
+<script>
+const MODE = new URLSearchParams(location.search).get('mode') || window.MODE || 'ok';
+const main = document.querySelector('.se-main-container'), file = document.querySelector('input[type=file]');
+const last = () => { const all = main.querySelectorAll('.se-text .se-text-paragraph'); return all[all.length - 1]; };
+main.addEventListener('paste', e => {
+  e.preventDefault();
+  if (MODE === 'nopaste') return;
+  let html = e.clipboardData.getData('text/html');
+  if (MODE === 'partial') html = html.slice(0, 40);
+  setTimeout(() => { last().insertAdjacentHTML('beforeend', html); }, MODE === 'slow' ? 2500 : 50);
+});
+document.querySelector('.se-image-toolbar-button').onclick = () => file.click();
+file.onchange = () => {
+  main.insertAdjacentHTML('beforeend', '<div class="se-component se-image">img</div><div class="se-component se-text"><div class="se-text-paragraph" contenteditable="true"></div></div>');
+  file.value = ''; last().focus();
+};
+document.getElementById('open').onclick = () => document.getElementById('layer').classList.add('on');
+document.getElementById('toggle').onclick = () => document.getElementById('options').classList.add('on');
+document.querySelectorAll('#options button').forEach(b => b.onclick = () => { document.getElementById('toggle').textContent = b.textContent; });
+document.getElementById('confirm').onclick = () => {
+  window.clicked({title: document.getElementById('title').innerText, body: main.innerText, category: document.getElementById('toggle').textContent});
+  if (MODE !== 'nourl') location.href = 'https://blog.naver.com/umbis_/224000000009';
+};
+</script></body></html>
